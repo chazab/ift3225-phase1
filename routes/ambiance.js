@@ -8,10 +8,12 @@ const router = express.Router();
 const FRESHNESS_MS = 120 * 60 * 1000;
 
 // GET /ambiance/:location/current
+// La fenêtre de calcul correspond au seuil de fraîcheur (120 min) :
+// isFresh = true ↔ classification non nulle (cohérence carte/détail).
 router.get('/:location/current', async (req, res) => {
   try {
     const { location } = req.params;
-    const since = new Date(Date.now() - 30 * 60 * 1000);
+    const since = new Date(Date.now() - FRESHNESS_MS);
 
     const measurements = await Measurement.find({
       location,
@@ -24,12 +26,10 @@ router.get('/:location/current', async (req, res) => {
 
     const roundedAvg = avgDb !== null ? Math.round(avgDb * 10) / 10 : null;
     const scale = classify(roundedAvg);
+    const isFresh = measurements.length > 0;
 
     const lastMeasurement = await Measurement.findOne({ location }).sort({ timestamp: -1 });
     const lastMeasurementAt = lastMeasurement ? lastMeasurement.timestamp : null;
-    const isFresh = lastMeasurementAt
-      ? Date.now() - new Date(lastMeasurementAt).getTime() < FRESHNESS_MS
-      : false;
 
     const lastObservation = await Observation.findOne({
       location,
@@ -38,7 +38,7 @@ router.get('/:location/current', async (req, res) => {
 
     res.json({
       location,
-      window: '30min',
+      window: '120min',
       freshnessThreshold: '120min',
       measurementCount: measurements.length,
       averageDb: roundedAvg,
