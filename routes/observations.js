@@ -1,27 +1,39 @@
 const express = require('express');
 const Observation = require('../models/Observation');
-const auth = require('../middlewares/auth');
+const jwtAuth = require('../middlewares/jwtAuth');
 const { isNonEmptyString, parseTimestamp } = require('../utils/validation');
 
 const router = express.Router();
 
-router.post('/', auth, async (req, res) => {
+// GET /observations?location=...
+router.get('/', async (req, res) => {
+  try {
+    const filter = {};
+    if (req.query.location) filter.location = req.query.location;
+    const observations = await Observation
+      .find(filter)
+      .populate('author', 'email')
+      .sort({ timestamp: -1 });
+    res.json(observations);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// POST /observations — authentification JWT requise
+router.post('/', jwtAuth, async (req, res) => {
   try {
     const { location, proximity, vibe, notes, timestamp } = req.body || {};
 
-    // Validate explicit types before Mongoose can cast invalid request values.
     if (!isNonEmptyString(location)) {
       return res.status(400).json({ error: 'location doit être une chaîne non vide' });
     }
-
     if (!isNonEmptyString(proximity)) {
       return res.status(400).json({ error: 'proximity doit être une chaîne non vide' });
     }
-
     if (!isNonEmptyString(vibe)) {
       return res.status(400).json({ error: 'vibe doit être une chaîne non vide' });
     }
-
     if (notes !== undefined && typeof notes !== 'string') {
       return res.status(400).json({ error: 'notes doit être une chaîne de caractères' });
     }
@@ -36,7 +48,8 @@ router.post('/', auth, async (req, res) => {
       proximity: proximity.trim(),
       vibe: vibe.trim(),
       notes: notes === undefined ? undefined : notes.trim(),
-      timestamp: parsedTimestamp.date
+      timestamp: parsedTimestamp.date,
+      author: req.user.userId
     });
     await observation.save();
     res.status(201).json(observation);
@@ -44,7 +57,6 @@ router.post('/', auth, async (req, res) => {
     if (err.name === 'ValidationError' || err.name === 'CastError') {
       return res.status(400).json({ error: err.message });
     }
-
     res.status(500).json({ error: err.message });
   }
 });

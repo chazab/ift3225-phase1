@@ -1,11 +1,13 @@
 const express = require('express');
 const Measurement = require('../models/Measurement');
 const Observation = require('../models/Observation');
+const { classify } = require('../utils/classify');
 
 const router = express.Router();
 
+const FRESHNESS_MS = 120 * 60 * 1000;
+
 // GET /ambiance/:location/current
-// Moyenne audio + dernière observation des 30 dernières minutes
 router.get('/:location/current', async (req, res) => {
   try {
     const { location } = req.params;
@@ -20,6 +22,15 @@ router.get('/:location/current', async (req, res) => {
       ? measurements.reduce((sum, m) => sum + m.value, 0) / measurements.length
       : null;
 
+    const roundedAvg = avgDb !== null ? Math.round(avgDb * 10) / 10 : null;
+    const scale = classify(roundedAvg);
+
+    const lastMeasurement = await Measurement.findOne({ location }).sort({ timestamp: -1 });
+    const lastMeasurementAt = lastMeasurement ? lastMeasurement.timestamp : null;
+    const isFresh = lastMeasurementAt
+      ? Date.now() - new Date(lastMeasurementAt).getTime() < FRESHNESS_MS
+      : false;
+
     const lastObservation = await Observation.findOne({
       location,
       timestamp: { $gte: since }
@@ -28,8 +39,13 @@ router.get('/:location/current', async (req, res) => {
     res.json({
       location,
       window: '30min',
+      freshnessThreshold: '120min',
       measurementCount: measurements.length,
-      averageDb: avgDb !== null ? Math.round(avgDb * 10) / 10 : null,
+      averageDb: roundedAvg,
+      classification: scale ? scale.label : null,
+      scale: scale || null,
+      lastMeasurementAt,
+      isFresh,
       lastObservation: lastObservation || null
     });
   } catch (err) {
@@ -38,19 +54,13 @@ router.get('/:location/current', async (req, res) => {
 });
 
 // GET /ambiance/:location/quiet-hours
-// Créneaux calmes (moyenne < 45 dB) par heure de la journée
 router.get('/:location/quiet-hours', async (req, res) => {
   try {
     const { location } = req.params;
     const since = new Date(Date.now() - 24 * 60 * 60 * 1000);
 
     const result = await Measurement.aggregate([
-      {
-        $match: {
-          location,
-          timestamp: { $gte: since }
-        }
-      },
+      { $match: { location, timestamp: { $gte: since } } },
       {
         $group: {
           _id: { $hour: '$timestamp' },
@@ -61,12 +71,18 @@ router.get('/:location/quiet-hours', async (req, res) => {
       { $sort: { _id: 1 } }
     ]);
 
-    const hourlyStats = result.map(h => ({
-      hour: h._id,
-      averageDb: Math.round(h.avgDb * 10) / 10,
-      measurementCount: h.count,
-      isQuiet: h.avgDb < 45
-    }));
+    const hourlyStats = result.map(h => {
+      const avg = Math.round(h.avgDb * 10) / 10;
+      const scale = classify(avg);
+      return {
+        hour: h._id,
+        averageDb: avg,
+        measurementCount: h.count,
+        isQuiet: h.avgDb < 45,
+        classification: scale ? scale.label : null,
+        scale: scale || null
+      };
+    });
 
     const quietHours = hourlyStats.filter(h => h.isQuiet);
 
@@ -82,7 +98,6 @@ router.get('/:location/quiet-hours', async (req, res) => {
 });
 
 // GET /ambiance/:location/history?last=3h
-// Évolution par tranches de 30 minutes
 router.get('/:location/history', async (req, res) => {
   try {
     const { location } = req.params;
@@ -99,25 +114,14 @@ router.get('/:location/history', async (req, res) => {
     const since = new Date(Date.now() - durationMs);
 
     const result = await Measurement.aggregate([
-      {
-        $match: {
-          location,
-          timestamp: { $gte: since }
-        }
-      },
+      { $match: { location, timestamp: { $gte: since } } },
       {
         $group: {
           _id: {
-            // Tronque au slot de 30 minutes
             slot: {
               $subtract: [
                 { $toLong: '$timestamp' },
-                {
-                  $mod: [
-                    { $toLong: '$timestamp' },
-                    30 * 60 * 1000
-                  ]
-                }
+                { $mod: [{ $toLong: '$timestamp' }, 30 * 60 * 1000] }
               ]
             }
           },
@@ -130,20 +134,19 @@ router.get('/:location/history', async (req, res) => {
       { $sort: { '_id.slot': 1 } }
     ]);
 
-    const slots = result.map(s => ({
-      slotStart: new Date(s._id.slot),
-      averageDb: Math.round(s.avgDb * 10) / 10,
-      minDb: s.minDb,
-      maxDb: s.maxDb,
-      measurementCount: s.count
-    }));
-
-    res.json({
-      location,
-      since,
-      slotDuration: '30min',
-      slots
+    const slots = result.map(s => {
+      const avg = Math.round(s.avgDb * 10) / 10;
+      return {
+        slotStart: new Date(s._id.slot),
+        averageDb: avg,
+        minDb: s.minDb,
+        maxDb: s.maxDb,
+        measurementCount: s.count,
+        classification: classify(avg) ? classify(avg).label : null
+      };
     });
+
+    res.json({ location, since, slotDuration: '30min', slots });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
