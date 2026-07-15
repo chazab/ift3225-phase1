@@ -3,12 +3,19 @@ const mongoose = require('mongoose');
 const Device = require('./models/Device');
 const Measurement = require('./models/Measurement');
 const Observation = require('./models/Observation');
+const Location = require('./models/Location');
 
-const LOCATION = 'bib-udem';
+const LOCATIONS = [
+  { name: 'bib-udem',            displayName: 'Bibliothèque des lettres et sciences humaines', latitude: 45.5048, longitude: -73.6168 },
+  { name: 'pavillon-jean-talon', displayName: 'Pavillon Jean-Talon',                            latitude: 45.5039, longitude: -73.6158 },
+  { name: 'cafe-copernic',       displayName: 'Café Copernic',                                  latitude: 45.5022, longitude: -73.6149 }
+];
 
 const DEVICES = [
-  { name: 'Capteur Nord', location: LOCATION, apiKey: 'seed-api-key-001' },
-  { name: 'Capteur Sud',  location: LOCATION, apiKey: 'seed-api-key-002' }
+  { name: 'Capteur Nord',   location: 'bib-udem',            apiKey: 'seed-api-key-001' },
+  { name: 'Capteur Sud',    location: 'bib-udem',            apiKey: 'seed-api-key-002' },
+  { name: 'Capteur Jean-T', location: 'pavillon-jean-talon', apiKey: 'seed-api-key-003' },
+  { name: 'Capteur Copern', location: 'cafe-copernic',       apiKey: 'seed-api-key-004' }
 ];
 
 function randomBetween(min, max) {
@@ -23,33 +30,43 @@ async function seed() {
   await mongoose.connect(process.env.MONGODB_URI);
   console.log('Connecté à MongoDB');
 
-  await Device.deleteMany({ location: LOCATION });
-  await Measurement.deleteMany({ location: LOCATION });
-  await Observation.deleteMany({ location: LOCATION });
+  const locationNames = LOCATIONS.map(l => l.name);
+  await Device.deleteMany({ location: { $in: locationNames } });
+  await Measurement.deleteMany({ location: { $in: locationNames } });
+  await Observation.deleteMany({ location: { $in: locationNames } });
+  await Location.deleteMany({ name: { $in: locationNames } });
   console.log('Collections vidées');
 
-  await Device.insertMany(DEVICES);
-  console.log('2 devices créés');
+  await Location.insertMany(LOCATIONS);
+  console.log(`${LOCATIONS.length} lieux créés`);
 
-  const measurements = Array.from({ length: 20 }, (_, i) => ({
-    type: 'audio',
-    value: randomBetween(35, 75),
-    location: LOCATION,
-    timestamp: hoursAgo(24 - i * 1.2),
-    receivedAt: new Date()
-  }));
+  await Device.insertMany(DEVICES);
+  console.log(`${DEVICES.length} devices créés`);
+
+  const measurements = [];
+  for (const loc of locationNames) {
+    for (let i = 0; i < 20; i++) {
+      measurements.push({
+        type: 'audio',
+        value: randomBetween(35, 75),
+        location: loc,
+        timestamp: hoursAgo(24 - i * 1.2),
+        receivedAt: new Date()
+      });
+    }
+  }
   await Measurement.insertMany(measurements);
-  console.log('20 measurements insérés');
+  console.log(`${measurements.length} measurements insérés`);
 
   const observations = [
-    { location: LOCATION, proximity: 'proche', vibe: 'calme',   notes: 'Peu de monde, silence respecté',      timestamp: hoursAgo(22) },
-    { location: LOCATION, proximity: 'loin',   vibe: 'animé',   notes: 'Groupes de travail bruyants',          timestamp: hoursAgo(16) },
-    { location: LOCATION, proximity: 'proche', vibe: 'studieux', notes: 'Étudiants concentrés, ambiance zen',  timestamp: hoursAgo(10) },
-    { location: LOCATION, proximity: 'loin',   vibe: 'calme',   notes: 'Fin de journée, peu d\'occupants',    timestamp: hoursAgo(4)  },
-    { location: LOCATION, proximity: 'proche', vibe: 'animé',   notes: 'Période d\'examens, salle comble',    timestamp: hoursAgo(0.5) }
+    { location: 'bib-udem',            proximity: 'proche', vibe: 'calme',    notes: 'Peu de monde, silence respecté',     timestamp: hoursAgo(22) },
+    { location: 'bib-udem',            proximity: 'loin',   vibe: 'animé',    notes: 'Groupes de travail bruyants',         timestamp: hoursAgo(16) },
+    { location: 'bib-udem',            proximity: 'proche', vibe: 'studieux', notes: 'Étudiants concentrés, ambiance zen',  timestamp: hoursAgo(10) },
+    { location: 'pavillon-jean-talon', proximity: 'loin',   vibe: 'calme',    notes: 'Fin de journée, peu d\'occupants',   timestamp: hoursAgo(4)  },
+    { location: 'cafe-copernic',       proximity: 'proche', vibe: 'animé',    notes: 'Période d\'examens, salle comble',   timestamp: hoursAgo(0.5) }
   ];
   await Observation.insertMany(observations.map(o => ({ ...o, receivedAt: new Date() })));
-  console.log('5 observations insérées');
+  console.log(`${observations.length} observations insérées`);
 
   await mongoose.disconnect();
   console.log('Seed terminé.');
