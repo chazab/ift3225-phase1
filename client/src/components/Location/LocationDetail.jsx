@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
-import { useAuth } from '../../contexts/AuthContext';
+import { useAuth } from '../../contexts/authStore';
 import { getLocation } from '../../api/locations';
 import { getCurrentAmbiance, getAmbianceHistory, getQuietHours } from '../../api/ambiance';
 import { getObservations } from '../../api/observations';
@@ -27,7 +27,7 @@ export default function LocationDetail() {
   const [error, setError] = useState(null);
   const [favoriteLoading, setFavoriteLoading] = useState(false);
 
-  const load = async () => {
+  const load = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
@@ -53,9 +53,9 @@ export default function LocationDetail() {
     } finally {
       setLoading(false);
     }
-  };
+  }, [name, isAuthenticated]);
 
-  useEffect(() => { load(); }, [name, isAuthenticated]);
+  useEffect(() => { load(); }, [load]);
 
   const toggleFavorite = async () => {
     setFavoriteLoading(true);
@@ -107,7 +107,7 @@ export default function LocationDetail() {
             />
             {ambiance.isFresh ? (
               <div className="ambiance-stats">
-                <span>{ambiance.averageDb} dB (moyenne 30 min)</span>
+                <span>{ambiance.averageDb} dB (moyenne {ambiance.window?.replace('min', ' min') || '120 min'})</span>
                 <span>{ambiance.measurementCount} mesure{ambiance.measurementCount > 1 ? 's' : ''}</span>
                 {ambiance.scale && <p className="ambiance-desc">{ambiance.scale.description}</p>}
               </div>

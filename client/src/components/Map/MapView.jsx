@@ -17,6 +17,10 @@ const COLORS = {
   stale: '#9ca3af'
 };
 
+function formatWindow(windowLabel) {
+  return windowLabel ? windowLabel.replace('min', ' min') : '120 min';
+}
+
 function markerColor(ambiance) {
   if (!ambiance) return COLORS.stale;
   const lastAt = ambiance.lastMeasurementAt;
@@ -95,7 +99,7 @@ export default function MapView() {
                   <>
                     Ambiance : <strong>{amb.classification}</strong>
                     <br />
-                    {amb.averageDb} dB (moy. 30 min)
+                    {amb.averageDb} dB (moy. {formatWindow(amb.window)})
                   </>
                 ) : (
                   <em>Aucune mesure dans les 120 dernières minutes</em>

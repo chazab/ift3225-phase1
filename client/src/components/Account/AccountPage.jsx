@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
-import { useAuth } from '../../contexts/AuthContext';
+import { useAuth } from '../../contexts/authStore';
 import { getMyObservations, getMyFavorites, removeFavorite } from '../../api/users';
+import { getLocations } from '../../api/locations';
 import ObservationForm from '../Observation/ObservationForm';
 import LoadingSpinner from '../UI/LoadingSpinner';
 import ErrorMessage from '../UI/ErrorMessage';
@@ -12,9 +13,29 @@ export default function AccountPage() {
   const navigate = useNavigate();
   const [observations, setObservations] = useState([]);
   const [favorites, setFavorites] = useState([]);
+  const [locations, setLocations] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [showForm, setShowForm] = useState(false);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const [obs, favData, locs] = await Promise.all([
+        getMyObservations(),
+        getMyFavorites(),
+        getLocations()
+      ]);
+      setObservations(obs);
+      setFavorites(favData.favorites || []);
+      setLocations(locs);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
     if (!isAuthenticated) {
@@ -22,24 +43,7 @@ export default function AccountPage() {
       return;
     }
     load();
-  }, [isAuthenticated]);
-
-  const load = async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const [obs, favData] = await Promise.all([
-        getMyObservations(),
-        getMyFavorites()
-      ]);
-      setObservations(obs);
-      setFavorites(favData.favorites || []);
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setLoading(false);
-    }
-  };
+  }, [isAuthenticated, load, navigate]);
 
   const handleRemoveFavorite = async (loc) => {
     await removeFavorite(loc);
@@ -56,6 +60,7 @@ export default function AccountPage() {
   if (error) return <ErrorMessage message={error} onRetry={load} />;
 
   const myLocations = [...new Set(observations.map((o) => o.location))];
+  const locationLabels = new Map(locations.map((loc) => [loc.name, loc.displayName]));
 
   return (
     <div className="account-page">
@@ -95,7 +100,7 @@ export default function AccountPage() {
           <ul className="location-chips">
             {myLocations.map((loc) => (
               <li key={loc}>
-                <Link to={`/lieux/${loc}`} className="location-chip">{loc}</Link>
+                <Link to={`/lieux/${loc}`} className="location-chip">{locationLabels.get(loc) || loc}</Link>
               </li>
             ))}
           </ul>
@@ -110,7 +115,7 @@ export default function AccountPage() {
           <ul className="favorites-list">
             {favorites.map((loc) => (
               <li key={loc} className="favorite-item">
-                <Link to={`/lieux/${loc}`} className="favorite-link">{loc}</Link>
+                <Link to={`/lieux/${loc}`} className="favorite-link">{locationLabels.get(loc) || loc}</Link>
                 <button
                   className="btn btn-ghost btn-sm"
                   onClick={() => handleRemoveFavorite(loc)}
