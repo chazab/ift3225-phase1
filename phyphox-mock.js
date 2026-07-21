@@ -12,7 +12,8 @@ const PROFILES = [
 ];
 
 function getProfile() {
-  const hour = new Date().getHours();
+  const override = process.env.HOUR;
+  const hour = override !== undefined ? parseInt(override, 10) : new Date().getHours();
   return PROFILES.find(p => hour >= p.start && hour <= p.end) || PROFILES[0];
 }
 
