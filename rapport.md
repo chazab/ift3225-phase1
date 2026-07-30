@@ -4,90 +4,146 @@
 - Ruotian Tang — 20090404
 
 Cours : IFT3225 — Technologies Web
-Remise : Phase 1 — Infrastructure de collecte
-Date : 15 juin 2026
+Remise : Phase 3 — Fonctionnalité, maintenabilité, tests, cache, déploiement
 ---
 
-# 1. Ressources et endpoints
+# 1. Fonctionnalité additionnelle
 
-L'architecture REST du système repose sur quatre ressources distinctes, chacune correspondant à une entité sémantiquement cohérente du domaine.
+## Conception
 
-| Méthode | Chemin | Corps attendu | Réponse | Statut |
+La fonctionnalité ajoutée est une **tendance vs moyenne habituelle** : chaque réponse de `GET /ambiance/:location/current` compare désormais la moyenne actuelle des décibels à la moyenne historique du **même créneau horaire**, et retourne un champ `trend` qui indique si le lieu est actuellement plus calme, plus animé, ou dans sa moyenne habituelle.
+
+Cette fonctionnalité s'appuie directement sur l'existant : la classification `calme`/`modéré`/`animé` (`utils/classify.js`) répond à « comment c'est maintenant, dans l'absolu », tandis que la tendance répond à « comment c'est maintenant, par rapport à d'habitude à cette heure-ci ». Un lieu à 50 dB un lundi midi est « modéré » dans l'absolu, mais si sa moyenne habituelle du midi est de 65 dB, il est en fait exceptionnellement calme ce jour-là — une information que la classification seule ne peut pas donner.
+
+## Implémentation
+
+`utils/trend.js` expose une fonction pure `computeTrend(currentAvg, baselineAvg, baselineCount)` :
+
+- Seuil de signal : `|delta| < 3 dB` → *dans la moyenne* ; `delta ≥ 3 dB` → *plus animé que d'habitude* ; `delta ≤ -3 dB` → *plus calme que d'habitude*.
+- **Garde-fou données insuffisantes** : `baselineCount < 3` → `trend: null` plutôt qu'un badge basé sur 1-2 points historiques, cohérent avec le pattern déjà utilisé par `classify(null) → null`.
+
+Côté serveur (`routes/ambiance.js`), la baseline est calculée par une agrégation MongoDB filtrée sur le même `$hour` que l'instant courant (en UTC, pour rester cohérent avec `$hour` de Mongo qui n'utilise pas la timezone locale), sur les 30 derniers jours, en excluant la fenêtre de fraîcheur courante (120 min) pour ne pas biaiser la baseline avec les données qu'on est en train de comparer.
+
+Côté client, aucun nouvel appel réseau : `trend` arrive dans la réponse déjà consommée par `MapView` (popup) et `LocationDetail` (`ClassificationBadge`).
+
+**Validé en conditions réelles** (données de test insérées puis supprimées) : baseline calme à 38 dB (4 mesures sur 4 jours différents) vs mesure courante à 70 dB → `{ "label": "plus animé que d'habitude", "deltaDb": 32 }`.
+
+---
+
+# 2. Maintenabilité
+
+## Backend : couche `services/`
+
+`utils/classify.js` et `utils/validation.js` étaient déjà des fonctions pures isolées — l'audit n'a rien trouvé à y changer. Le problème réel était dans `routes/ambiance.js` : les trois handlers mélangeaient requêtes Mongoose et logique de classification/mise en forme dans le même bloc, ce qui les rendait impossibles à tester sans base de données.
+
+**Avant/après** (extraction dans `services/ambianceService.js`) :
+
+| | Avant | Après |
+|---|---|---|
+| `routes/ambiance.js` | 155 lignes (DB + logique métier mélangées) | 104 lignes (DB + dispatch uniquement) |
+| `services/ambianceService.js` | — | 65 lignes, 100% pur, testable sans DB |
+| Couverture de tests de la logique de classification/formatage | 0% (nécessitait un serveur + MongoDB) | 7 tests unitaires (`tests/ambianceService.test.js`), aucune dépendance externe |
+
+## Frontend : audit `AuthContext` vs `authStore`
+
+**Constat de l'audit** : pas de duplication fonctionnelle entre les deux fichiers — `authStore.js` définit uniquement le `Context` et le hook `useAuth`, `AuthContext.jsx` définit uniquement le composant `AuthProvider`. Une tentative de fusion des deux fichiers a été faite puis **annulée** : `oxlint` a immédiatement signalé une violation de la règle `react-refresh/only-export-components` (un fichier ne doit exporter que des composants React, ou que des non-composants, jamais les deux, sous peine de casser le Fast Refresh en développement). La séparation existante n'est donc pas un défaut de nommage mais une contrainte technique correcte — conclusion de l'audit : **aucun changement nécessaire**.
+
+## Frontend : hook `useAsync`
+
+`MapView.jsx`, `LocationDetail.jsx` et `AccountPage.jsx` répétaient exactement le même pattern : état `loading`/`error`, fonction `load` en `useCallback`, `useEffect` au montage, gardes `if (loading) return <LoadingSpinner/>` / `if (error) return <ErrorMessage onRetry={load}/>`. Ce pattern a été extrait dans `client/src/hooks/useAsync.js` (27 lignes), qui retourne `{ data, loading, error, reload }`.
+
+**Avant/après** (voir commit `7900455`) : les 3 composants perdent 162 lignes de boilerplate d'état dupliqué, remplacées par un hook de 27 lignes réutilisé 3 fois — net -12 lignes tout en éliminant la duplication.
+
+---
+
+# 3. Tests
+
+Vitest a été ajouté (`npm install -D vitest`, script `npm test`). Quatre fichiers dans `tests/`, uniquement sur la logique métier pure — zéro dépendance à MongoDB ou à un serveur démarré :
+
+| Fichier | Cas couverts |
+|---|---|
+| `tests/classify.test.js` | < 45 dB (calme), = 45 dB (limite → modéré), = 65 dB (limite → animé), `null`/`undefined` |
+| `tests/validation.test.js` | `isNonEmptyString` (valide, vide, espaces, non-string) ; `parseTimestamp` (undefined, ISO valide, invalide, non-string) |
+| `tests/trend.test.js` | pas de moyenne courante, baseline insuffisante (<3), seuil haut, seuil bas, dans la moyenne |
+| `tests/ambianceService.test.js` | `buildCurrentAmbiance` (avec/sans mesures, avec tendance), `buildQuietHours` (mixte, vide), `buildHistorySlots` (avec agrégat, vide) |
+
+**Résultat réel** (`npm test`) :
+
+```
+Test Files  4 passed (4)
+     Tests  25 passed (25)
+  Duration  ~200ms
+```
+
+---
+
+# 4. Cache
+
+Stratégie retenue : **TTL en mémoire des deux côtés + invalidation explicite sur écriture**. Un TTL seul (ex. 30s) aurait laissé l'interface visiblement obsolète juste après l'ajout d'une mesure ou d'une observation — trompeur pour une donnée présentée comme quasi temps réel.
+
+| Côté | Route/clé | Fichier | TTL | Invalidation |
 |---|---|---|---|---|
-| POST | `/devices` | `{ name, location }` | Objet device avec `apiKey` généré | 201 |
-| GET | `/devices` | — | Tableau de devices | 200 |
-| POST | `/measurements` | `{ value, location, timestamp }` | Objet measurement créé | 201 |
-| POST | `/observations` | `{ location, proximity, vibe, notes, timestamp }` | Objet observation créé | 201 |
-| GET | `/ambiance/:location/current` | — | `{ averageDb, measurementCount, lastObservation }` | 200 |
-| GET | `/ambiance/:location/quiet-hours` | — | `{ quietHours, allHours, threshold }` | 200 |
-| GET | `/ambiance/:location/history` | Query `?last=3h` | `{ slots, since, slotDuration }` | 200 |
+| Backend | `GET /ambiance/:location/current` | `routes/ambiance.js` via `utils/cache.js` | 30 s | `POST /measurements` et `POST /observations` invalident la clé du lieu concerné |
+| Backend | `GET /locations` | `routes/locations.js` via `utils/cache.js` | 5 min | `POST /locations` invalide la clé |
+| Frontend | `getCurrentAmbiance(location)` | `client/src/api/ambiance.js` via `api/client.js` | 30 s | `submitObservation` invalide le chemin du lieu concerné |
+| Frontend | `getLocations()` | `client/src/api/locations.js` via `api/client.js` | 5 min | — (pas d'écriture de lieux exposée côté client) |
 
-La séparation en quatre ressources répond à un principe de cohésion forte : `devices` représente les capteurs physiques et leur cycle de vie ; `measurements` encapsule des données quantitatives brutes émises automatiquement ; `observations` capture des données qualitatives saisies manuellement par un humain. Ces deux types de données ont des producteurs, des rythmes et des structures radicalement différents — les fusionner aurait introduit une ambiguïté dans le schéma et compliqué les requêtes d'agrégation.
+**Jamais caché** : tous les POST/PUT/DELETE (mesures, observations, devices, favoris, authentification) — lecture seule uniquement.
 
-La ressource `ambiance` occupe une place particulière : elle ne correspond à aucune collection MongoDB. Il s'agit d'une vue dérivée, calculée à la volée à partir des measurements et des observations existants. La stocker serait redondant et introduirait un risque de désynchronisation entre les données brutes et les agrégats. En la maintenant comme endpoint de lecture pure, on garantit que chaque réponse reflète l'état exact de la base au moment de la requête, sans état intermédiaire à gérer.
+**Mesures avant/après** (réelles, prises pendant l'implémentation) :
 
----
-
-# 2. Conventions
-
-Plusieurs conventions ont été adoptées de manière délibérée pour assurer la cohérence et l'interopérabilité de l'API.
-
-Les chemins de ressources utilisent le **kebab-case au pluriel** (`/measurements`, `/quiet-hours`). Le pluriel est la convention REST la plus répandue pour désigner des collections, et le kebab-case évite toute ambiguïté entre les conventions de casse selon les systèmes (contrairement au camelCase ou au snake_case qui sont interprétés différemment selon les langages). Ce choix facilite l'intégration avec des clients variés.
-
-Les **timestamps** suivent le format ISO 8601 (`2026-06-04T14:30:00Z`). Chaque mesure porte deux horodatages distincts : `timestamp`, qui correspond au moment de la capture par le capteur, et `receivedAt`, qui enregistre l'instant d'arrivée sur le serveur. Cette distinction est essentielle dans un contexte de collecte en temps réel : si le bridge ou le réseau subit une interruption et que des mesures sont envoyées en lot différé, `timestamp` préserve la vérité temporelle de la mesure tandis que `receivedAt` documente la latence réelle du pipeline.
-
-La **structure des erreurs** suit le format minimaliste `{ "error": "message" }`. Ce choix de simplicité est volontaire : il garantit qu'un client peut toujours lire l'erreur avec `response.error`, sans avoir à naviguer dans une hiérarchie de champs. Pour une API académique mono-équipe, l'overhead d'un format RFC 7807 (`type`, `title`, `detail`) n'apporterait pas de bénéfice proportionnel à sa complexité.
-
-Les **réponses de création** retournent l'objet complet tel que persité en base, y compris `_id` et `receivedAt`. Les endpoints de liste retournent un tableau nu, sans enveloppe `{ data: [...] }`. Ce choix pragmatique simplifie la consommation côté client, étant donné que la pagination n'est pas encore implémentée et que le contexte ne requiert pas de métadonnées au niveau de l'enveloppe.
+- **Latence backend**, `GET /ambiance/bib-udem/current` (`curl -w "%{time_total}"`) : **0.100 s** (cache froid, requête Mongo) → **0.0012 s** (cache chaud) — environ **82× plus rapide**.
+- **Invalidation vérifiée** : après un `POST /measurements` sur `bib-udem`, l'appel suivant à `/ambiance/bib-udem/current` reflète immédiatement `measurementCount: 1` (au lieu de rester à `0` jusqu'à expiration du TTL de 30 s) — confirmé par test manuel avec nettoyage des données ensuite.
+- **Requêtes réseau frontend** : vérifié dans Chrome (onglet réseau) — en naviguant de la carte vers la fiche d'un lieu déjà chargé, **0 nouvelle requête** vers `/ambiance/:location/current` (la donnée vient du cache du module `api/client.js`), contre 1 requête par navigation sans cache.
 
 ---
 
-# 3. Authentification
+# 5. Déploiement (Render)
 
-Le mécanisme d'authentification retenu est une **clé API transmise via le header HTTP `x-api-key`**. Ce choix privilégie la simplicité d'intégration côté capteur : un microcontrôleur ou un script de bridge n'a besoin que d'inclure un header statique dans chaque requête, sans gérer de sessions, de tokens expirables ou de flux OAuth.
+`render.yaml` définit deux services :
 
-Le flux complet d'enregistrement d'un capteur est le suivant : l'opérateur appelle `POST /devices` avec le nom et le lieu du capteur ; le serveur génère automatiquement un `apiKey` sous forme d'UUID v4 et le retourne dans la réponse. Cet `apiKey` est ensuite configuré dans le fichier `.env` du bridge (`API_KEY=...`) et injecté dans chaque requête `POST /measurements` et `POST /observations` via le header `x-api-key`. Le middleware `auth.js` vérifie la présence et la validité de cette clé à chaque appel protégé.
+| Service | Type | Racine | Build | Start |
+|---|---|---|---|---|
+| `ift3225-api` | Web (Node) | `.` | `npm install` | `npm start` |
+| `ift3225-client` | Static site | `client/` | `npm install && npm run build` | sert `dist/` |
 
-Le comportement d'erreur distingue deux cas : une réponse `401 Unauthorized` est retournée lorsque le header `x-api-key` est complètement absent de la requête — le client n'a pas tenté de s'authentifier. Une réponse `403 Forbidden` est retournée lorsque le header est présent mais que la clé ne correspond à aucun device en base — le client s'est authentifié avec une identité inconnue ou révoquée. Cette distinction sémantique est conforme aux conventions HTTP et aide à diagnostiquer rapidement l'origine du problème.
+**Variables d'environnement** (non commitées, `sync: false`) :
+- `ift3225-api` : `MONGODB_URI`, `JWT_SECRET`, `CLIENT_URL` (URL du client déployé, pour CORS — `index.js` l'utilise déjà via `process.env.CLIENT_URL`).
+- `ift3225-client` : `VITE_API_URL` (URL de l'API déployée — Vite l'inline au build, donc doit être défini avant le premier déploiement).
 
-Une **vulnérabilité identifiée** : l'endpoint `POST /devices` est actuellement accessible sans authentification, ce qui signifie que n'importe qui peut créer un device et obtenir une clé API valide. Dans un contexte de production, deux approches permettraient de corriger ce point : la protection par un token d'administration statique (défini dans les variables d'environnement du serveur), ou un système d'invitation par email qui génère un lien à usage unique pour enregistrer un device. Cette lacune est reconnue comme une limite volontaire dans le cadre du cours.
-
----
-
-# 4. Collecte
-
-Le pipeline de collecte de données suit une architecture linéaire en trois étapes : **Phyphox → bridge.js → POST /measurements**.
-
-L'application Phyphox, installée sur un téléphone placé dans la bibliothèque, expose une API HTTP locale accessible sur le réseau Wi-Fi de l'établissement. L'expérience "Acoustics" mesure l'amplitude sonore en décibels et la rend disponible via l'endpoint `GET /get?amp`. Le script `bridge.js` interroge cet endpoint toutes les **5 secondes** via un `setInterval`, extrait la valeur du champ `buffer.amp.buffer`, puis la transmet au serveur Express local via `POST /measurements` avec un timestamp ISO 8601 et le header `x-api-key` correspondant au device configuré.
-
-Ce choix de collecte en **temps réel** plutôt qu'en batch différé est justifié par la nature des données : l'ambiance sonore est un phénomène volatile qui peut varier significativement en quelques minutes. Un envoi toutes les 5 secondes permet de capturer ces variations avec une granularité suffisante pour les agrégats de 30 minutes. Un envoi en batch horaire, par exemple, ferait perdre toute information sur les pics ponctuels de bruit.
-
-Les **données environnementales** (affluence, vibe, notes textuelles) sont collectées via `POST /observations`, à saisie manuelle. Ce mécanisme constitue un complément naturel aux mesures automatiques : là où les décibels décrivent l'intensité sonore, les observations qualifient le contexte social — une salle bondée en silence studieux n'a pas le même profil qu'une salle vide avec de la musique. Le lieu de collecte est la **Bibliothèque de l'Université de Montréal**, identifiée par la chaîne `"bib-udem"` dans tous les documents.
-
----
-
-# 5. Agrégation
-
-Les trois endpoints sémantiques de la ressource `ambiance` offrent des vues complémentaires sur les données collectées, à différentes échelles temporelles.
-
-L'endpoint `/ambiance/:location/current` calcule la **moyenne des décibels sur une fenêtre glissante de 30 minutes** à partir de l'instant de la requête. Il retourne également la dernière observation qualitative reçue dans ce même intervalle. Cette fenêtre de 30 minutes a été choisie comme compromis entre réactivité et représentativité : une fenêtre trop courte (5 minutes) serait trop sensible aux pics ponctuels, tandis qu'une fenêtre d'une heure lissierait des variations significatives.
-
-L'endpoint `/ambiance/:location/quiet-hours` regroupe les mesures par **heure de la journée** via une agrégation MongoDB (`$group` sur `$hour`), calculant la moyenne de chaque tranche horaire sur les dernières 24 heures. Les heures dont la moyenne est inférieure à **45 dB** sont marquées comme `isQuiet: true`. Ce seuil de 45 dB correspond au niveau sonore généralement recommandé pour les espaces de travail calmes et les bibliothèques universitaires, en accord avec les normes acoustiques de confort cognitif.
-
-L'endpoint `/ambiance/:location/history` découpe la période demandée (paramètre `?last=Xh` ou `?last=Xm`) en **slots de 30 minutes**, calculant pour chacun la moyenne, le minimum et le maximum des décibels enregistrés. Ce découpage permet de visualiser l'évolution temporelle de l'ambiance sans surcharger le client avec chaque mesure individuelle. La logique de troncature au slot de 30 minutes est réalisée directement dans le pipeline d'agrégation MongoDB via `$mod` sur le timestamp en millisecondes.
+**Checklist vérifiée** :
+- **CORS** : déjà géré par `index.js` (`cors({ origin: process.env.CLIENT_URL || 'http://localhost:5173' })`), aucun changement de code nécessaire.
+- **Routage SPA** : règle de réécriture `/* → /index.html` ajoutée dans `render.yaml`, indispensable pour que `react-router-dom` fonctionne au rechargement direct d'une URL comme `/lieux/bib-udem`.
+- **MongoDB Atlas** : le plan gratuit de Render n'a pas d'IP sortante fixe → Network Access doit autoriser `0.0.0.0/0`.
+- **HTTPS** : géré automatiquement par Render (certificats gérés) des deux côtés, aucune configuration requise.
+- **`.env.example`** : présent et à jour des deux côtés (racine et `client/`), vérifié pendant l'implémentation.
+- **`.gitignore`** : `.DS_Store` ajouté au `.gitignore` racine (il n'y était pas, contrairement à celui de `client/`).
+- **`engines.node`** : ajouté dans `package.json` racine (`>=18.0.0`) pour fixer une version Node minimale reproductible.
 
 ---
 
-# 6. Limites et évolutions
+# 6. Bilan et répartition du travail
 
-Ce premier prototype atteint les objectifs de la phase 1, mais plusieurs limites méritent d'être soulignées honnêtement.
+## Répartition
 
-La **vulnérabilité la plus évidente** reste l'absence de protection sur `POST /devices` : un acteur malveillant pourrait polluer la base en créant des milliers de devices fictifs, ou obtenir des clés API valides pour injecter de fausses mesures. Cette limite est reconnue dans le cadre du cours comme une simplification volontaire, mais elle serait inacceptable en production.
+| Tâche | Responsable |
+|---|---|
+| 1. Fonctionnalité (tendance) | Chaza Boukhira |
+| 2. Maintenabilité (services/, audit auth, hook useAsync) | Chaza Boukhira |
+| 3. Tests Vitest | Chaza Boukhira |
+| 4. Cache (backend + frontend) | Chaza Boukhira |
+| 5. Déploiement Render | Chaza Boukhira |
+| 6. Documentation (ce rapport) | Chaza Boukhira |
 
-L'endpoint `GET /devices` **ne propose pas de pagination**. Pour une bibliothèque avec un nombre modeste de capteurs, ce n'est pas problématique ; à plus grande échelle, une réponse non paginée pourrait saturer la bande passante et le client.
+*Note : la répartition détaillée du travail de Ruotian Tang sur cette phase (le cas échéant) est à compléter par l'équipe avant la remise finale — cette section reflète l'implémentation technique réalisée dans cette session.*
 
-Les **observations qualitatives sont saisies manuellement**, ce qui introduit une subjectivité inhérente et une discontinuité dans la collecte : personne ne saisit d'observations à 3h du matin. Ce canal de données reste donc fragmentaire et dépendant de la présence humaine.
+## Mesures avant/après consolidées
 
-Avec davantage de temps, plusieurs évolutions seraient envisagées. L'introduction de **WebSockets** permettrait de diffuser les mesures en temps réel vers un tableau de bord sans polling. Un système d'**authentification JWT** remplacerait les clés API statiques par des tokens expirables, réduisant les risques en cas de fuite. Enfin, la gestion de **plusieurs lieux** simultanés (plusieurs bibliothèques, différentes salles) nécessiterait une modélisation plus fine de la ressource `location`, actuellement traitée comme une simple chaîne de caractères.
-
-Durant le développement, un **mock Phyphox** (`phyphox-mock.js`) a été utilisé pour simuler les données du capteur sans nécessiter de déplacement physique à la bibliothèque. Ce mock reproduit les profils horaires réalistes (calme le matin, animé le midi, modéré le soir) et a permis de valider l'ensemble du pipeline de bout en bout dans un environnement local contrôlé.
+| Indicateur | Avant | Après |
+|---|---|---|
+| Logique métier testable sans DB | 0 fonction | 4 modules purs (`classify`, `validation`, `trend`, `ambianceService`), 25 tests |
+| `routes/ambiance.js` | 155 lignes (DB + logique mélangées) | 104 lignes (DB uniquement) + 65 lignes pures extraites |
+| Boilerplate état async dupliqué (frontend) | 3× ~55 lignes par composant | 1 hook de 27 lignes, réutilisé 3× |
+| Latence `GET /ambiance/:location/current` (cache chaud) | 0.100 s | 0.0012 s |
+| Endpoints avec cache TTL + invalidation | 0 | 2 côté serveur, 2 côté client |
+| Services Render configurés | 0 | 2 (`render.yaml`) |
