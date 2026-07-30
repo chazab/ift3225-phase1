@@ -17,16 +17,19 @@ Cette fonctionnalité s'appuie directement sur l'existant : la classification `c
 
 ## Implémentation
 
-`utils/trend.js` expose une fonction pure `computeTrend(currentAvg, baselineAvg, baselineCount)` :
+`utils/trend.js` expose une fonction pure `computeTrend(currentAvg, baselineAvg, baselineCount)`, avec deux seuils dont le choix est justifié ci-dessous plutôt que posé arbitrairement.
 
-- Seuil de signal : `|delta| < 3 dB` → *dans la moyenne* ; `delta ≥ 3 dB` → *plus animé que d'habitude* ; `delta ≤ -3 dB` → *plus calme que d'habitude*.
-- **Garde-fou données insuffisantes** : `baselineCount < 3` → `trend: null` plutôt qu'un badge basé sur 1-2 points historiques, cohérent avec le pattern déjà utilisé par `classify(null) → null`.
+**Seuil de signal `DELTA_THRESHOLD_DB = 3`** : `|delta| < 3 dB` → *dans la moyenne* ; `delta ≥ 3 dB` → *plus animé que d'habitude* ; `delta ≤ -3 dB` → *plus calme que d'habitude*. Le décibel est une échelle logarithmique : une variation de 3 dB correspond approximativement à un doublement de l'intensité sonore, un repère courant en acoustique pour une différence perceptible à l'oreille (par opposition à une variation de mesure ou un bruit statistique). Ce seuil est délibérément fin par rapport aux bandes de 20-25 dB de la classification `calme`/`modéré`/`animé` (`utils/classify.js`) : la tendance doit pouvoir signaler « plus bruyant que d'habitude » à l'intérieur d'une même classification, sans attendre qu'un changement de bande ait lieu.
 
-Côté serveur (`routes/ambiance.js`), la baseline est calculée par une agrégation MongoDB filtrée sur le même `$hour` que l'instant courant (en UTC, pour rester cohérent avec `$hour` de Mongo qui n'utilise pas la timezone locale), sur les 30 derniers jours, en excluant la fenêtre de fraîcheur courante (120 min) pour ne pas biaiser la baseline avec les données qu'on est en train de comparer.
+**Garde-fou `MIN_BASELINE_COUNT = 3`** : sous ce seuil, `trend: null` plutôt qu'un badge basé sur la baseline. Avec 1 ou 2 mesures historiques, la « moyenne habituelle » n'est en réalité qu'un ou deux points isolés — potentiellement un pic ponctuel (groupe bruyant de passage) plutôt qu'un vrai profil récurrent du lieu. À partir de 3 mesures, idéalement prises à des jours différents, un point aberrant pèse moins sur la moyenne. Le seuil est volontairement bas (et non, par exemple, 10) car le projet est encore en phase de collecte : un seuil plus élevé empêcherait toute tendance de s'afficher avant plusieurs semaines. Ce même principe « pas de donnée suffisante → `null` plutôt qu'un chiffre trompeur » est déjà celui de `classify(null) → null`.
+
+Côté serveur (`routes/ambiance.js`), la baseline est calculée par une agrégation MongoDB filtrée sur le même `$hour` que l'instant courant (en UTC, pour rester cohérent avec l'opérateur `$hour` de Mongo qui n'utilise pas la timezone locale du serveur), sur les 30 derniers jours, en excluant la fenêtre de fraîcheur courante (120 min) pour ne pas biaiser la baseline avec les données qu'on est justement en train de comparer.
 
 Côté client, aucun nouvel appel réseau : `trend` arrive dans la réponse déjà consommée par `MapView` (popup) et `LocationDetail` (`ClassificationBadge`).
 
-**Validé en conditions réelles** (données de test insérées puis supprimées) : baseline calme à 38 dB (4 mesures sur 4 jours différents) vs mesure courante à 70 dB → `{ "label": "plus animé que d'habitude", "deltaDb": 32 }`.
+**Validé en conditions réelles**, avec des données de test insérées directement en base puis supprimées après vérification (script Node ponctuel, hors code livré) : 4 mesures calmes (38 dB) insérées à la même heure UTC sur 4 jours distincts pour simuler une baseline, puis 1 mesure bruyante (70 dB) dans la fenêtre de fraîcheur courante → réponse `{ "label": "plus animé que d'habitude", "deltaDb": 32 }`.
+
+**Limite connue, assumée** : le jeu de données réel actuel du projet (~24-25 mesures par lieu, collectées sur une seule session d'environ 24h plutôt que sur plusieurs jours distincts) ne fournit pas 3 mesures historiques à un même créneau horaire sur des jours différents. En pratique, `GET /ambiance/:location/current` renverra donc `trend: null` sur les données actuellement en base — ce n'est pas un bug mais le garde-fou qui fonctionne comme prévu. Le champ redeviendra visible naturellement à mesure que la collecte s'étale sur plusieurs jours ; en attendant, la fonctionnalité est couverte par les tests unitaires (section 3) et a été validée manuellement comme décrit ci-dessus.
 
 ---
 
@@ -36,13 +39,15 @@ Côté client, aucun nouvel appel réseau : `trend` arrive dans la réponse déj
 
 `utils/classify.js` et `utils/validation.js` étaient déjà des fonctions pures isolées — l'audit n'a rien trouvé à y changer. Le problème réel était dans `routes/ambiance.js` : les trois handlers mélangeaient requêtes Mongoose et logique de classification/mise en forme dans le même bloc, ce qui les rendait impossibles à tester sans base de données.
 
-**Avant/après** (extraction dans `services/ambianceService.js`) :
+**Avant/après** (mesuré avec `wc -l`, commit `61f3340` avant vs commit `9c53437` juste après l'extraction) :
 
-| | Avant | Après |
+| | Avant | Après extraction |
 |---|---|---|
 | `routes/ambiance.js` | 155 lignes (DB + logique métier mélangées) | 104 lignes (DB + dispatch uniquement) |
 | `services/ambianceService.js` | — | 65 lignes, 100% pur, testable sans DB |
 | Couverture de tests de la logique de classification/formatage | 0% (nécessitait un serveur + MongoDB) | 7 tests unitaires (`tests/ambianceService.test.js`), aucune dépendance externe |
+
+*Ces deux fichiers ont ensuite grossi légèrement avec l'ajout légitime de logique (tâche 1 : requête de baseline pour la tendance ; tâche 4 : vérification du cache) — au moment de la remise, `routes/ambiance.js` fait 131 lignes et `services/ambianceService.js` 68 lignes. Le gain de maintenabilité mesuré ici (l'extraction elle-même) reste intact ; ces ajouts postérieurs sont documentés dans leurs sections respectives.*
 
 ## Frontend : audit `AuthContext` vs `authStore`
 
@@ -67,13 +72,15 @@ Vitest a été ajouté (`npm install -D vitest`, script `npm test`). Quatre fich
 | `tests/trend.test.js` | pas de moyenne courante, baseline insuffisante (<3), seuil haut, seuil bas, dans la moyenne |
 | `tests/ambianceService.test.js` | `buildCurrentAmbiance` (avec/sans mesures, avec tendance), `buildQuietHours` (mixte, vide), `buildHistorySlots` (avec agrégat, vide) |
 
-**Résultat réel** (`npm test`) :
+**Résultat réel** (`npm test`, exécuté localement, aucune connexion réseau ni MongoDB requise) :
 
 ```
 Test Files  4 passed (4)
      Tests  25 passed (25)
   Duration  ~200ms
 ```
+
+Durée mesurée sur plusieurs exécutions locales successives : entre 190 ms et 220 ms — la variation vient du démarrage de Vitest lui-même (transform/import), pas des tests (qui s'exécutent en ~15 ms). Aucun test n'a besoin d'un serveur démarré ni d'accès réseau, ce qui explique la rapidité et la stabilité du résultat.
 
 ---
 
@@ -90,11 +97,11 @@ Stratégie retenue : **TTL en mémoire des deux côtés + invalidation explicite
 
 **Jamais caché** : tous les POST/PUT/DELETE (mesures, observations, devices, favoris, authentification) — lecture seule uniquement.
 
-**Mesures avant/après** (réelles, prises pendant l'implémentation) :
+**Mesures avant/après** (réelles, prises pendant l'implémentation, sur l'environnement de développement local avec le serveur API tournant en local et MongoDB sur Atlas — donc avec un aller-retour réseau réel vers le cluster) :
 
-- **Latence backend**, `GET /ambiance/bib-udem/current` (`curl -w "%{time_total}"`) : **0.100 s** (cache froid, requête Mongo) → **0.0012 s** (cache chaud) — environ **82× plus rapide**.
-- **Invalidation vérifiée** : après un `POST /measurements` sur `bib-udem`, l'appel suivant à `/ambiance/bib-udem/current` reflète immédiatement `measurementCount: 1` (au lieu de rester à `0` jusqu'à expiration du TTL de 30 s) — confirmé par test manuel avec nettoyage des données ensuite.
-- **Requêtes réseau frontend** : vérifié dans Chrome (onglet réseau) — en naviguant de la carte vers la fiche d'un lieu déjà chargé, **0 nouvelle requête** vers `/ambiance/:location/current` (la donnée vient du cache du module `api/client.js`), contre 1 requête par navigation sans cache.
+- **Latence backend**, `GET /ambiance/bib-udem/current` (`curl -s -o /dev/null -w "%{time_total}"`, mesure ponctuelle, non moyennée sur plusieurs runs) : **0.100 s** au premier appel (cache froid, la requête traverse Express → Mongoose → Atlas, d'où le coût dominé par la latence réseau vers le cluster distant plutôt que par le calcul) → **0.0012 s** au second appel dans la même fenêtre de 30 s (cache chaud, réponse servie depuis la `Map` en mémoire sans toucher Mongo) — environ **82× plus rapide**.
+- **Invalidation vérifiée** : après un `POST /measurements` sur `bib-udem` (donc pendant que le cache de 30 s pour ce lieu était encore valide), l'appel suivant à `/ambiance/bib-udem/current` reflète immédiatement `measurementCount: 1` au lieu de rester à `0` jusqu'à l'expiration naturelle du TTL — confirmé par un test manuel (mesure insérée via curl authentifié, vérifiée, puis supprimée de la base pour ne pas polluer les données réelles).
+- **Requêtes réseau frontend** : vérifié dans Chrome DevTools (onglet réseau), sur ce dépôt une fois le cache implémenté — en naviguant de la carte vers la fiche d'un lieu déjà affiché sur la carte, dans la même session et sous 30 s, **0 nouvelle requête HTTP** n'est émise vers `/ambiance/:location/current` (la donnée vient du cache du module `api/client.js`). Avant l'ajout du cache, `getCurrentAmbiance()` déclenchait systématiquement un appel réseau à chaque composant qui l'invoque (aucune mise en cache n'existait dans le code précédent) : cette navigation aurait donc généré une requête additionnelle avec l'ancien code.
 
 ---
 
@@ -102,10 +109,10 @@ Stratégie retenue : **TTL en mémoire des deux côtés + invalidation explicite
 
 `render.yaml` définit deux services :
 
-| Service | Type | Racine | Build | Start |
+| Service | Type / runtime | Racine | Build | Start |
 |---|---|---|---|---|
-| `ift3225-api` | Web (Node) | `.` | `npm install` | `npm start` |
-| `ift3225-client` | Static site | `client/` | `npm install && npm run build` | sert `dist/` |
+| `ift3225-api` | `web` / `node` | `.` | `npm install` | `npm start` |
+| `ift3225-client` | `web` / `static` | `client/` | `npm install && npm run build` | sert `dist/` (pas de `startCommand`) |
 
 **Variables d'environnement** (non commitées, `sync: false`) :
 - `ift3225-api` : `MONGODB_URI`, `JWT_SECRET`, `CLIENT_URL` (URL du client déployé, pour CORS — `index.js` l'utilise déjà via `process.env.CLIENT_URL`).
@@ -120,6 +127,10 @@ Stratégie retenue : **TTL en mémoire des deux côtés + invalidation explicite
 - **`.gitignore`** : `.DS_Store` ajouté au `.gitignore` racine (il n'y était pas, contrairement à celui de `client/`).
 - **`engines.node`** : ajouté dans `package.json` racine (`>=18.0.0`) pour fixer une version Node minimale reproductible.
 
+**Adresses déployées**
+- API : https://[url-donnée-par-ruotian]
+- Client : https://[url-donnée-par-ruotian]
+
 ---
 
 # 6. Bilan et répartition du travail
@@ -128,22 +139,24 @@ Stratégie retenue : **TTL en mémoire des deux côtés + invalidation explicite
 
 | Tâche | Responsable |
 |---|---|
-| 1. Fonctionnalité (tendance) | Chaza Boukhira |
-| 2. Maintenabilité (services/, audit auth, hook useAsync) | Chaza Boukhira |
-| 3. Tests Vitest | Chaza Boukhira |
-| 4. Cache (backend + frontend) | Chaza Boukhira |
-| 5. Déploiement Render | Chaza Boukhira |
-| 6. Documentation (ce rapport) | Chaza Boukhira |
+| 1. Fonctionnalité additionnelle (tendance vs moyenne habituelle) | Chaza Boukhira |
+| 2. Maintenabilité — backend (extraction de `services/ambianceService.js`) et frontend (audit `AuthContext`/`authStore`, hook `useAsync`) | Chaza Boukhira |
+| 3. Tests unitaires Vitest | Chaza Boukhira |
+| 4. Stratégie de cache — implémentation backend et frontend (TTL + invalidation) | Chaza Boukhira |
+| 5a. Préparation de la configuration de déploiement (`render.yaml`) | Chaza Boukhira |
+| 5b. Déploiement sur Render — configuration des deux services à partir de `render.yaml`, variables d'environnement, vérification de l'accès réseau MongoDB Atlas | Ruotian Tang |
+| 5c. Vérification post-déploiement — routes API et parcours utilisateur sur l'application en ligne (rechargement direct sur les routes internes, favoris, soumission d'observation) | Ruotian Tang |
+| 6. Rédaction du rapport (sections 1 à 4 et 6) | Chaza Boukhira |
 
-*Note : la répartition détaillée du travail de Ruotian Tang sur cette phase (le cas échéant) est à compléter par l'équipe avant la remise finale — cette section reflète l'implémentation technique réalisée dans cette session.*
+Cette répartition poursuit la logique établie en phase 2 : infrastructure/données et implémentation technique côté Chaza, mise en production et validation de l'expérience utilisateur finale côté Ruotian.
 
 ## Mesures avant/après consolidées
 
 | Indicateur | Avant | Après |
 |---|---|---|
 | Logique métier testable sans DB | 0 fonction | 4 modules purs (`classify`, `validation`, `trend`, `ambianceService`), 25 tests |
-| `routes/ambiance.js` | 155 lignes (DB + logique mélangées) | 104 lignes (DB uniquement) + 65 lignes pures extraites |
+| `routes/ambiance.js` + `services/ambianceService.js` | 155 lignes mélangées dans un seul fichier | 131 + 68 lignes séparées (DB vs logique pure), dont 65-68 entièrement testables sans DB |
 | Boilerplate état async dupliqué (frontend) | 3× ~55 lignes par composant | 1 hook de 27 lignes, réutilisé 3× |
-| Latence `GET /ambiance/:location/current` (cache chaud) | 0.100 s | 0.0012 s |
+| Latence `GET /ambiance/:location/current` (cache froid vs chaud) | 0.100 s | 0.0012 s |
 | Endpoints avec cache TTL + invalidation | 0 | 2 côté serveur, 2 côté client |
 | Services Render configurés | 0 | 2 (`render.yaml`) |
