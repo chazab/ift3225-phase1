@@ -104,6 +104,7 @@ export default function LocationDetail() {
             <ClassificationBadge
               classification={ambiance.isFresh ? ambiance.classification : null}
               scale={ambiance.isFresh ? ambiance.scale : null}
+              trend={ambiance.isFresh ? ambiance.trend : null}
             />
             {ambiance.isFresh ? (
               <div className="ambiance-stats">

@@ -1,10 +1,11 @@
 const { classify } = require('../utils/classify');
+const { computeTrend } = require('../utils/trend');
 
 // Fonctions pures : prennent des données déjà chargées depuis MongoDB et
 // retournent la forme JSON exacte des réponses /ambiance. Aucune dépendance
 // à Mongoose ni à une connexion DB — testables directement (voir tests/).
 
-function buildCurrentAmbiance({ location, measurements, lastMeasurementAt, lastObservation }) {
+function buildCurrentAmbiance({ location, measurements, lastMeasurementAt, lastObservation, baselineAvg = null, baselineCount = 0 }) {
   const avgDb = measurements.length
     ? measurements.reduce((sum, m) => sum + m.value, 0) / measurements.length
     : null;
@@ -12,6 +13,7 @@ function buildCurrentAmbiance({ location, measurements, lastMeasurementAt, lastO
   const roundedAvg = avgDb !== null ? Math.round(avgDb * 10) / 10 : null;
   const scale = classify(roundedAvg);
   const isFresh = measurements.length > 0;
+  const trend = computeTrend(roundedAvg, baselineAvg, baselineCount);
 
   return {
     location,
@@ -23,7 +25,8 @@ function buildCurrentAmbiance({ location, measurements, lastMeasurementAt, lastO
     scale: scale || null,
     lastMeasurementAt,
     isFresh,
-    lastObservation: lastObservation || null
+    lastObservation: lastObservation || null,
+    trend
   };
 }
 

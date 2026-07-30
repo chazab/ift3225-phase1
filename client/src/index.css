@@ -166,6 +166,8 @@ body {
 }
 .badge-gray { background: #f3f4f6; color: var(--text-muted); border-color: var(--border); }
 .badge-range { font-weight: 400; opacity: .75; }
+.badge-group { display: inline-flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
+.badge-trend { font-size: 0.8rem; color: var(--text-muted); font-style: italic; }
 
 /* ── Ambiance summary ── */
 .ambiance-summary { display: flex; flex-direction: column; gap: 0.5rem; }

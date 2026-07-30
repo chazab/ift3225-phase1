@@ -28,7 +28,26 @@ router.get('/:location/current', async (req, res) => {
       timestamp: { $gte: since }
     }).sort({ timestamp: -1 });
 
-    res.json(buildCurrentAmbiance({ location, measurements, lastMeasurementAt, lastObservation }));
+    // Baseline pour la tendance : moyenne historique du même créneau horaire,
+    // hors fenêtre courante. $hour est calculé en UTC par Mongo (pas de
+    // timezone précisée) — on utilise donc getUTCHours() pour rester cohérent
+    // avec le même calcul que /quiet-hours.
+    const currentHour = new Date().getUTCHours();
+    const baselineSince = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+    const baselineResult = await Measurement.aggregate([
+      {
+        $match: {
+          location,
+          timestamp: { $gte: baselineSince, $lt: since },
+          $expr: { $eq: [{ $hour: '$timestamp' }, currentHour] }
+        }
+      },
+      { $group: { _id: null, avgDb: { $avg: '$value' }, count: { $sum: 1 } } }
+    ]);
+    const baselineAvg = baselineResult.length ? baselineResult[0].avgDb : null;
+    const baselineCount = baselineResult.length ? baselineResult[0].count : 0;
+
+    res.json(buildCurrentAmbiance({ location, measurements, lastMeasurementAt, lastObservation, baselineAvg, baselineCount }));
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

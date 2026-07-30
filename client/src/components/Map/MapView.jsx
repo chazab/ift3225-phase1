@@ -100,6 +100,12 @@ export default function MapView() {
                     Ambiance : <strong>{amb.classification}</strong>
                     <br />
                     {amb.averageDb} dB (moy. {formatWindow(amb.window)})
+                    {amb.trend && (
+                      <>
+                        <br />
+                        <em>{amb.trend.label}</em>
+                      </>
+                    )}
                   </>
                 ) : (
                   <em>Aucune mesure dans les 120 dernières minutes</em>
