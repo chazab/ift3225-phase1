@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useCallback } from 'react';
 import { MapContainer, TileLayer, CircleMarker, Popup } from 'react-leaflet';
 import { useNavigate } from 'react-router-dom';
 import 'leaflet/dist/leaflet.css';
 import { getLocations } from '../../api/locations';
 import { getCurrentAmbiance } from '../../api/ambiance';
+import { useAsync } from '../../hooks/useAsync';
 import LoadingSpinner from '../UI/LoadingSpinner';
 import ErrorMessage from '../UI/ErrorMessage';
 import EmptyState from '../UI/EmptyState';
@@ -29,42 +30,30 @@ function markerColor(ambiance) {
 }
 
 export default function MapView() {
-  const [locations, setLocations] = useState([]);
-  const [ambianceMap, setAmbianceMap] = useState({});
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
   const navigate = useNavigate();
 
-  const load = async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const locs = await getLocations();
-      setLocations(locs);
-      const entries = await Promise.all(
-        locs.map(async (loc) => {
-          try {
-            const data = await getCurrentAmbiance(loc.name);
-            return [loc.name, data];
-          } catch {
-            return [loc.name, null];
-          }
-        })
-      );
-      setAmbianceMap(Object.fromEntries(entries));
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setLoading(false);
-    }
-  };
+  const fetchMapData = useCallback(async () => {
+    const locs = await getLocations();
+    const entries = await Promise.all(
+      locs.map(async (loc) => {
+        try {
+          const data = await getCurrentAmbiance(loc.name);
+          return [loc.name, data];
+        } catch {
+          return [loc.name, null];
+        }
+      })
+    );
+    return { locations: locs, ambianceMap: Object.fromEntries(entries) };
+  }, []);
 
-  useEffect(() => { load(); }, []);
+  const { data, loading, error, reload } = useAsync(fetchMapData, []);
 
   if (loading) return <LoadingSpinner message="Chargement de la carte…" />;
-  if (error) return <ErrorMessage message={error} onRetry={load} />;
-  if (locations.length === 0) return <EmptyState message="Aucun lieu enregistré." />;
+  if (error) return <ErrorMessage message={error} onRetry={reload} />;
+  if (!data || data.locations.length === 0) return <EmptyState message="Aucun lieu enregistré." />;
 
+  const { locations, ambianceMap } = data;
   const center = [locations[0].latitude, locations[0].longitude];
 
   return (

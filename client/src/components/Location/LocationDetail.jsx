@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { useAuth } from '../../contexts/authStore';
 import { getLocation } from '../../api/locations';
 import { getCurrentAmbiance, getAmbianceHistory, getQuietHours } from '../../api/ambiance';
 import { getObservations } from '../../api/observations';
 import { addFavorite, removeFavorite, getMyFavorites } from '../../api/users';
+import { useAsync } from '../../hooks/useAsync';
 import ClassificationBadge from './ClassificationBadge';
 import HistoryChart from './HistoryChart';
 import QuietHours from './QuietHours';
@@ -17,45 +18,28 @@ export default function LocationDetail() {
   const { name } = useParams();
   const { isAuthenticated } = useAuth();
 
-  const [location, setLocation] = useState(null);
-  const [ambiance, setAmbiance] = useState(null);
-  const [history, setHistory] = useState(null);
-  const [quietHours, setQuietHours] = useState(null);
-  const [observations, setObservations] = useState([]);
   const [isFavorite, setIsFavorite] = useState(false);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
   const [favoriteLoading, setFavoriteLoading] = useState(false);
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const [loc, amb, hist, quiet, obs] = await Promise.all([
-        getLocation(name),
-        getCurrentAmbiance(name).catch(() => null),
-        getAmbianceHistory(name, '3h').catch(() => null),
-        getQuietHours(name).catch(() => null),
-        getObservations(name).catch(() => [])
-      ]);
-      setLocation(loc);
-      setAmbiance(amb);
-      setHistory(hist);
-      setQuietHours(quiet);
-      setObservations(obs);
+  const fetchDetail = useCallback(async () => {
+    const [loc, amb, hist, quiet, obs] = await Promise.all([
+      getLocation(name),
+      getCurrentAmbiance(name).catch(() => null),
+      getAmbianceHistory(name, '3h').catch(() => null),
+      getQuietHours(name).catch(() => null),
+      getObservations(name).catch(() => [])
+    ]);
 
-      if (isAuthenticated) {
-        const favData = await getMyFavorites().catch(() => ({ favorites: [] }));
-        setIsFavorite(favData.favorites.includes(name));
-      }
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setLoading(false);
+    if (isAuthenticated) {
+      const favData = await getMyFavorites().catch(() => ({ favorites: [] }));
+      setIsFavorite(favData.favorites.includes(name));
     }
+
+    return { location: loc, ambiance: amb, history: hist, quietHours: quiet, observations: obs };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [name, isAuthenticated]);
 
-  useEffect(() => { load(); }, [load]);
+  const { data, loading, error, reload } = useAsync(fetchDetail, [name, isAuthenticated]);
 
   const toggleFavorite = async () => {
     setFavoriteLoading(true);
@@ -73,8 +57,10 @@ export default function LocationDetail() {
   };
 
   if (loading) return <LoadingSpinner message="Chargement du lieu…" />;
-  if (error) return <ErrorMessage message={error} onRetry={load} />;
-  if (!location) return <EmptyState message="Lieu introuvable." />;
+  if (error) return <ErrorMessage message={error} onRetry={reload} />;
+  if (!data || !data.location) return <EmptyState message="Lieu introuvable." />;
+
+  const { location, ambiance, history, quietHours, observations } = data;
 
   return (
     <div className="detail-page">
@@ -136,7 +122,7 @@ export default function LocationDetail() {
       {isAuthenticated && (
         <section className="detail-section">
           <h2 className="section-title">Soumettre une observation</h2>
-          <ObservationForm locationName={name} onSubmitted={load} />
+          <ObservationForm locationName={name} onSubmitted={reload} />
         </section>
       )}
 

@@ -3,6 +3,7 @@ import { useNavigate, Link } from 'react-router-dom';
 import { useAuth } from '../../contexts/authStore';
 import { getMyObservations, getMyFavorites, removeFavorite } from '../../api/users';
 import { getLocations } from '../../api/locations';
+import { useAsync } from '../../hooks/useAsync';
 import ObservationForm from '../Observation/ObservationForm';
 import LoadingSpinner from '../UI/LoadingSpinner';
 import ErrorMessage from '../UI/ErrorMessage';
@@ -11,43 +12,27 @@ import EmptyState from '../UI/EmptyState';
 export default function AccountPage() {
   const { user, logout, isAuthenticated } = useAuth();
   const navigate = useNavigate();
-  const [observations, setObservations] = useState([]);
-  const [favorites, setFavorites] = useState([]);
-  const [locations, setLocations] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
   const [showForm, setShowForm] = useState(false);
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const [obs, favData, locs] = await Promise.all([
-        getMyObservations(),
-        getMyFavorites(),
-        getLocations()
-      ]);
-      setObservations(obs);
-      setFavorites(favData.favorites || []);
-      setLocations(locs);
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
   useEffect(() => {
-    if (!isAuthenticated) {
-      navigate('/connexion');
-      return;
-    }
-    load();
-  }, [isAuthenticated, load, navigate]);
+    if (!isAuthenticated) navigate('/connexion');
+  }, [isAuthenticated, navigate]);
+
+  const fetchAccountData = useCallback(async () => {
+    if (!isAuthenticated) return null;
+    const [obs, favData, locs] = await Promise.all([
+      getMyObservations(),
+      getMyFavorites(),
+      getLocations()
+    ]);
+    return { observations: obs, favorites: favData.favorites || [], locations: locs };
+  }, [isAuthenticated]);
+
+  const { data, loading, error, reload } = useAsync(fetchAccountData, [isAuthenticated]);
 
   const handleRemoveFavorite = async (loc) => {
     await removeFavorite(loc);
-    setFavorites((f) => f.filter((x) => x !== loc));
+    reload();
   };
 
   const handleLogout = () => {
@@ -57,8 +42,10 @@ export default function AccountPage() {
 
   if (!isAuthenticated) return null;
   if (loading) return <LoadingSpinner message="Chargement du compte…" />;
-  if (error) return <ErrorMessage message={error} onRetry={load} />;
+  if (error) return <ErrorMessage message={error} onRetry={reload} />;
+  if (!data) return null;
 
+  const { observations, favorites, locations } = data;
   const myLocations = [...new Set(observations.map((o) => o.location))];
   const locationLabels = new Map(locations.map((loc) => [loc.name, loc.displayName]));
 
@@ -138,7 +125,7 @@ export default function AccountPage() {
             {showForm ? 'Masquer' : 'Nouvelle observation'}
           </button>
         </div>
-        {showForm && <ObservationForm onSubmitted={() => { load(); setShowForm(false); }} />}
+        {showForm && <ObservationForm onSubmitted={() => { reload(); setShowForm(false); }} />}
       </section>
 
       <section className="account-section">
