@@ -18,7 +18,8 @@ services:
         sync: false
 
   # Client React (Vite) — build statique
-  - type: static
+  - type: web
+    runtime: static
     name: ift3225-client
     rootDir: client
     buildCommand: npm install && npm run build
