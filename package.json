@@ -7,7 +7,8 @@
     "start": "node index.js",
     "seed": "node seed.js",
     "bridge": "node bridge.js",
-    "mock": "node phyphox-mock.js"
+    "mock": "node phyphox-mock.js",
+    "test": "vitest run"
   },
   "dependencies": {
     "bcryptjs": "^3.0.3",
@@ -17,5 +18,8 @@
     "jsonwebtoken": "^9.0.3",
     "mongoose": "^8.4.1",
     "uuid": "^11.0.0"
+  },
+  "devDependencies": {
+    "vitest": "^4.1.10"
   }
 }
