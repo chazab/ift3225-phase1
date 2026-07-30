@@ -29,8 +29,17 @@ async function fetchAmplitude() {
   return buffer[buffer.length - 1];
 }
 
+function buildTimestamp() {
+  const now = new Date();
+  const hourOverride = process.env.HOUR;
+  if (hourOverride !== undefined) {
+    now.setHours(parseInt(hourOverride, 10), 0, 0, 0);
+  }
+  return now.toISOString();
+}
+
 async function postMeasurement(value) {
-  const timestamp = new Date().toISOString();
+  const timestamp = buildTimestamp();
   const res = await fetch(SERVER_URL, {
     method: 'POST',
     headers: {
