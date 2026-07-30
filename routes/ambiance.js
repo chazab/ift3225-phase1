@@ -1,7 +1,7 @@
 const express = require('express');
 const Measurement = require('../models/Measurement');
 const Observation = require('../models/Observation');
-const { classify } = require('../utils/classify');
+const { buildCurrentAmbiance, buildQuietHours, buildHistorySlots } = require('../services/ambianceService');
 
 const router = express.Router();
 
@@ -20,14 +20,6 @@ router.get('/:location/current', async (req, res) => {
       timestamp: { $gte: since }
     });
 
-    const avgDb = measurements.length
-      ? measurements.reduce((sum, m) => sum + m.value, 0) / measurements.length
-      : null;
-
-    const roundedAvg = avgDb !== null ? Math.round(avgDb * 10) / 10 : null;
-    const scale = classify(roundedAvg);
-    const isFresh = measurements.length > 0;
-
     const lastMeasurement = await Measurement.findOne({ location }).sort({ timestamp: -1 });
     const lastMeasurementAt = lastMeasurement ? lastMeasurement.timestamp : null;
 
@@ -36,18 +28,7 @@ router.get('/:location/current', async (req, res) => {
       timestamp: { $gte: since }
     }).sort({ timestamp: -1 });
 
-    res.json({
-      location,
-      window: '120min',
-      freshnessThreshold: '120min',
-      measurementCount: measurements.length,
-      averageDb: roundedAvg,
-      classification: scale ? scale.label : null,
-      scale: scale || null,
-      lastMeasurementAt,
-      isFresh,
-      lastObservation: lastObservation || null
-    });
+    res.json(buildCurrentAmbiance({ location, measurements, lastMeasurementAt, lastObservation }));
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -71,27 +52,7 @@ router.get('/:location/quiet-hours', async (req, res) => {
       { $sort: { _id: 1 } }
     ]);
 
-    const hourlyStats = result.map(h => {
-      const avg = Math.round(h.avgDb * 10) / 10;
-      const scale = classify(avg);
-      return {
-        hour: h._id,
-        averageDb: avg,
-        measurementCount: h.count,
-        isQuiet: h.avgDb < 45,
-        classification: scale ? scale.label : null,
-        scale: scale || null
-      };
-    });
-
-    const quietHours = hourlyStats.filter(h => h.isQuiet);
-
-    res.json({
-      location,
-      threshold: 45,
-      quietHours,
-      allHours: hourlyStats
-    });
+    res.json(buildQuietHours(location, result));
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -134,19 +95,7 @@ router.get('/:location/history', async (req, res) => {
       { $sort: { '_id.slot': 1 } }
     ]);
 
-    const slots = result.map(s => {
-      const avg = Math.round(s.avgDb * 10) / 10;
-      return {
-        slotStart: new Date(s._id.slot),
-        averageDb: avg,
-        minDb: s.minDb,
-        maxDb: s.maxDb,
-        measurementCount: s.count,
-        classification: classify(avg) ? classify(avg).label : null
-      };
-    });
-
-    res.json({ location, since, slotDuration: '30min', slots });
+    res.json(buildHistorySlots(location, since, result));
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
