@@ -1,13 +1,21 @@
 const express = require('express');
 const Location = require('../models/Location');
 const { isNonEmptyString } = require('../utils/validation');
+const { getCache, setCache, invalidateCache } = require('../utils/cache');
 
 const router = express.Router();
+
+const LOCATIONS_CACHE_KEY = 'locations:all';
+const LOCATIONS_CACHE_TTL_MS = 5 * 60 * 1000;
 
 // GET /locations
 router.get('/', async (req, res) => {
   try {
+    const cached = getCache(LOCATIONS_CACHE_KEY);
+    if (cached) return res.json(cached);
+
     const locations = await Location.find().sort({ displayName: 1 });
+    setCache(LOCATIONS_CACHE_KEY, locations, LOCATIONS_CACHE_TTL_MS);
     res.json(locations);
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -48,6 +56,7 @@ router.post('/', async (req, res) => {
       longitude
     });
     await location.save();
+    invalidateCache(LOCATIONS_CACHE_KEY);
     res.status(201).json(location);
   } catch (err) {
     if (err.code === 11000) return res.status(409).json({ error: 'Ce lieu existe déjà' });

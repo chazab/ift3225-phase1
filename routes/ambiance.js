@@ -2,10 +2,12 @@ const express = require('express');
 const Measurement = require('../models/Measurement');
 const Observation = require('../models/Observation');
 const { buildCurrentAmbiance, buildQuietHours, buildHistorySlots } = require('../services/ambianceService');
+const { getCache, setCache, currentAmbianceCacheKey } = require('../utils/cache');
 
 const router = express.Router();
 
 const FRESHNESS_MS = 120 * 60 * 1000;
+const CURRENT_CACHE_TTL_MS = 30 * 1000;
 
 // GET /ambiance/:location/current
 // La fenêtre de calcul correspond au seuil de fraîcheur (120 min) :
@@ -13,6 +15,10 @@ const FRESHNESS_MS = 120 * 60 * 1000;
 router.get('/:location/current', async (req, res) => {
   try {
     const { location } = req.params;
+    const cacheKey = currentAmbianceCacheKey(location);
+    const cached = getCache(cacheKey);
+    if (cached) return res.json(cached);
+
     const since = new Date(Date.now() - FRESHNESS_MS);
 
     const measurements = await Measurement.find({
@@ -47,7 +53,9 @@ router.get('/:location/current', async (req, res) => {
     const baselineAvg = baselineResult.length ? baselineResult[0].avgDb : null;
     const baselineCount = baselineResult.length ? baselineResult[0].count : 0;
 
-    res.json(buildCurrentAmbiance({ location, measurements, lastMeasurementAt, lastObservation, baselineAvg, baselineCount }));
+    const result = buildCurrentAmbiance({ location, measurements, lastMeasurementAt, lastObservation, baselineAvg, baselineCount });
+    setCache(cacheKey, result, CURRENT_CACHE_TTL_MS);
+    res.json(result);
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

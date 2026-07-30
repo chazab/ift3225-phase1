@@ -2,6 +2,7 @@ const express = require('express');
 const Measurement = require('../models/Measurement');
 const auth = require('../middlewares/auth');
 const { isNonEmptyString, parseTimestamp } = require('../utils/validation');
+const { invalidateCache, currentAmbianceCacheKey } = require('../utils/cache');
 
 const router = express.Router();
 
@@ -34,6 +35,7 @@ router.post('/', auth, async (req, res) => {
       timestamp: parsedTimestamp.date
     });
     await measurement.save();
+    invalidateCache(currentAmbianceCacheKey(measurement.location));
     res.status(201).json(measurement);
   } catch (err) {
     if (err.name === 'ValidationError' || err.name === 'CastError') {

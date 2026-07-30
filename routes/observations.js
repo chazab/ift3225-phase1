@@ -2,6 +2,7 @@ const express = require('express');
 const Observation = require('../models/Observation');
 const jwtAuth = require('../middlewares/jwtAuth');
 const { isNonEmptyString, parseTimestamp } = require('../utils/validation');
+const { invalidateCache, currentAmbianceCacheKey } = require('../utils/cache');
 
 const router = express.Router();
 
@@ -52,6 +53,7 @@ router.post('/', jwtAuth, async (req, res) => {
       author: req.user.userId
     });
     await observation.save();
+    invalidateCache(currentAmbianceCacheKey(observation.location));
     res.status(201).json(observation);
   } catch (err) {
     if (err.name === 'ValidationError' || err.name === 'CastError') {
