@@ -208,6 +208,36 @@ npm run bridge
 
 ---
 
+## Tests
+
+```sh
+npm test
+```
+
+Lance la suite Vitest sur la logique métier pure (`utils/classify.js`, `utils/validation.js`, `utils/trend.js`, `services/ambianceService.js`) — aucune dépendance à MongoDB ni au serveur.
+
+---
+
+## Déploiement (Render)
+
+Le dépôt inclut un `render.yaml` (Blueprint) qui déploie deux services :
+
+| Service | Type | Racine | Build | Start |
+|---|---|---|---|---|
+| `ift3225-api` | Web (Node) | `.` | `npm install` | `npm start` |
+| `ift3225-client` | Static site | `client/` | `npm install && npm run build` | — (sert `dist/`) |
+
+1. Sur [render.com](https://render.com), New → Blueprint, sélectionner ce dépôt.
+2. Renseigner les variables d'environnement demandées (non commitées, `sync: false` dans `render.yaml`) :
+   - `ift3225-api` : `MONGODB_URI`, `JWT_SECRET`, `CLIENT_URL` (l'URL du service `ift3225-client` une fois connu).
+   - `ift3225-client` : `VITE_API_URL` (l'URL du service `ift3225-api`) — doit être défini **avant** le premier build, Vite l'inline au build.
+3. MongoDB Atlas : Network Access doit autoriser `0.0.0.0/0` (Render n'a pas d'IP sortante fixe sur le plan gratuit).
+4. HTTPS est géré automatiquement par Render des deux côtés.
+
+Le site statique inclut une règle de réécriture (`/* → /index.html`) indispensable pour que les routes `react-router-dom` (`/lieux/:name`, `/compte`, `/connexion`) fonctionnent au rechargement direct.
+
+---
+
 ## Structure du projet
 
 ```
@@ -215,6 +245,7 @@ ift3225-phase1/
 ├── index.js              # Serveur Express + CORS + routes
 ├── bridge.js             # Polling Phyphox → POST /measurements
 ├── seed.js               # 3 lieux, 60 mesures, 5 observations
+├── render.yaml           # Déploiement Render (API + client)
 ├── .env.example          # Modèle de configuration
 │
 ├── models/
@@ -226,11 +257,14 @@ ift3225-phase1/
 │
 ├── routes/
 │   ├── users.js          # register, login, me, favorites
-│   ├── locations.js      # CRUD lieux géolocalisés
+│   ├── locations.js      # CRUD lieux géolocalisés (cache 5 min)
 │   ├── devices.js        # CRUD devices
 │   ├── measurements.js   # POST (auth device)
 │   ├── observations.js   # GET + POST (auth JWT)
-│   └── ambiance.js       # current (+ classification), quiet-hours, history
+│   └── ambiance.js       # current (+ tendance), quiet-hours, history (cache 30s)
+│
+├── services/
+│   └── ambianceService.js # Mise en forme JSON pure, extraite des routes ambiance
 │
 ├── middlewares/
 │   ├── auth.js           # Auth device (x-api-key)
@@ -238,15 +272,20 @@ ift3225-phase1/
 │
 ├── utils/
 │   ├── classify.js       # Classification calme/modéré/animé + échelles
-│   └── validation.js     # Helpers de validation
+│   ├── validation.js     # Helpers de validation
+│   ├── trend.js          # Tendance vs moyenne habituelle
+│   └── cache.js          # Cache mémoire TTL + invalidation
 │
-└── client/               # Client React (Phase 2)
+├── tests/                # Tests Vitest (npm test) — fonctions pures uniquement
+│
+└── client/               # Client React (Phase 2 & 3)
     ├── src/
-    │   ├── api/          # Couche API isolée (aucun fetch dans les composants)
-    │   ├── contexts/     # AuthContext (JWT)
+    │   ├── api/          # Couche API isolée (cache TTL sur locations/ambiance)
+    │   ├── contexts/     # AuthContext + authStore (JWT)
+    │   ├── hooks/        # useAsync (loading/error/reload partagé)
     │   └── components/
     │       ├── Map/      # Carte react-leaflet avec marqueurs colorés
-    │       ├── Location/ # Vue détaillée, badge, graphe, créneaux
+    │       ├── Location/ # Vue détaillée, badge (+ tendance), graphe, créneaux
     │       ├── Auth/     # Inscription / connexion
     │       ├── Account/  # Espace compte, favoris, contributions
     │       ├── Observation/ # Formulaire de soumission

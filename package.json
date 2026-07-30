@@ -3,6 +3,9 @@
   "version": "1.0.0",
   "description": "Système de collecte de données d'ambiance - Bibliothèque UdeM",
   "main": "index.js",
+  "engines": {
+    "node": ">=18.0.0"
+  },
   "scripts": {
     "start": "node index.js",
     "seed": "node seed.js",

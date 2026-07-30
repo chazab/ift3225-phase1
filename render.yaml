@@ -1,0 +1,36 @@
+services:
+  # API Express — sert /devices, /measurements, /observations, /ambiance, /users, /locations
+  - type: web
+    name: ift3225-api
+    runtime: node
+    rootDir: .
+    buildCommand: npm install
+    startCommand: npm start
+    envVars:
+      - key: NODE_VERSION
+        value: "20"
+      - key: MONGODB_URI
+        sync: false
+      - key: JWT_SECRET
+        sync: false
+      # URL du service ift3225-client une fois déployé (pour CORS, voir index.js).
+      - key: CLIENT_URL
+        sync: false
+
+  # Client React (Vite) — build statique
+  - type: static
+    name: ift3225-client
+    rootDir: client
+    buildCommand: npm install && npm run build
+    staticPublishPath: dist
+    envVars:
+      # URL du service ift3225-api une fois déployé. Vite l'inline au build,
+      # donc cette variable doit être définie AVANT le premier déploiement.
+      - key: VITE_API_URL
+        sync: false
+    routes:
+      # Indispensable pour react-router-dom (BrowserRouter) : sans cette règle,
+      # recharger /lieux/:name ou /compte directement renvoie une 404 Render.
+      - type: rewrite
+        source: /*
+        destination: /index.html
