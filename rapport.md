@@ -128,8 +128,8 @@ Stratégie retenue : **TTL en mémoire des deux côtés + invalidation explicite
 - **`engines.node`** : ajouté dans `package.json` racine (`>=18.0.0`) pour fixer une version Node minimale reproductible.
 
 **Adresses déployées**
-- API : https://[url-donnée-par-ruotian]
-- Client : https://[url-donnée-par-ruotian]
+- API : https://ift3225-api-ubdw.onrender.com
+- Client : https://ift3225-client-ubdw.onrender.com
 
 ---
 

@@ -227,6 +227,11 @@ Le dépôt inclut un `render.yaml` (Blueprint) qui déploie deux services :
 | `ift3225-api` | Web (Node) | `.` | `npm install` | `npm start` |
 | `ift3225-client` | Static site | `client/` | `npm install && npm run build` | — (sert `dist/`) |
 
+**Adresses déployées**
+
+- API : https://ift3225-api-ubdw.onrender.com
+- Client : https://ift3225-client-ubdw.onrender.com
+
 1. Sur [render.com](https://render.com), New → Blueprint, sélectionner ce dépôt.
 2. Renseigner les variables d'environnement demandées (non commitées, `sync: false` dans `render.yaml`) :
    - `ift3225-api` : `MONGODB_URI`, `JWT_SECRET`, `CLIENT_URL` (l'URL du service `ift3225-client` une fois connu).
