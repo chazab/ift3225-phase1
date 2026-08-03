@@ -227,6 +227,11 @@ Le dépôt inclut un `render.yaml` (Blueprint) qui déploie deux services :
 | `ift3225-api` | `web` / `node` | `.` | `npm install` | `npm start` |
 | `ift3225-client` | `web` / `static` | `client/` | `npm install && npm run build` | — (sert `dist/`) |
 
+**Adresses déployées**
+
+- API : https://ift3225-api-ubdw.onrender.com
+- Client : https://ift3225-client-ubdw.onrender.com
+
 1. Sur [render.com](https://render.com), New → Blueprint, sélectionner ce dépôt.
 2. Renseigner les variables d'environnement demandées (non commitées, `sync: false` dans `render.yaml`) :
    - `ift3225-api` : `MONGODB_URI`, `JWT_SECRET`, `CLIENT_URL` (l'URL du service `ift3225-client` une fois connu).
@@ -235,11 +240,6 @@ Le dépôt inclut un `render.yaml` (Blueprint) qui déploie deux services :
 4. HTTPS est géré automatiquement par Render des deux côtés.
 
 Le site statique inclut une règle de réécriture (`/* → /index.html`) indispensable pour que les routes `react-router-dom` (`/lieux/:name`, `/compte`, `/connexion`) fonctionnent au rechargement direct.
-
-### Adresses déployées
-
-- **Client** : https://ift3225-client-ubdw.onrender.com
-- **API** : https://ift3225-api-ubdw.onrender.com
 
 ---
 
