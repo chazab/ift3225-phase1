@@ -128,8 +128,14 @@ Stratégie retenue : **TTL en mémoire des deux côtés + invalidation explicite
 - **`engines.node`** : ajouté dans `package.json` racine (`>=18.0.0`) pour fixer une version Node minimale reproductible.
 
 **Adresses déployées**
-- API : https://[url-donnée-par-ruotian]
-- Client : https://[url-donnée-par-ruotian]
+- API : https://ift3225-api-ubdw.onrender.com
+- Client : https://ift3225-client-ubdw.onrender.com
+
+**Validation post-déploiement** (`curl`, depuis l'extérieur de Render) :
+- `GET /locations` → `200`, 3 lieux retournés (0.36 s, cold start Render inclus).
+- `GET /ambiance/bib-udem/current` → `200`, forme JSON correcte (`trend: null`, cohérent avec la limite documentée en section 1 : pas encore assez d'historique multi-jours).
+- CORS : `Access-Control-Allow-Origin` reflète exactement `https://ift3225-client-ubdw.onrender.com` sur le preflight et la requête réelle, et ne s'ouvre pas à une origine arbitraire (testé avec une origine bidon, toujours restreint à l'URL du client) — confirme que `CLIENT_URL` est bien configuré côté API.
+- **Restant à valider manuellement** (impossible depuis un terminal) : recharger directement `https://ift3225-client-ubdw.onrender.com/lieux/bib-udem` dans le navigateur (pas de clic depuis la carte) doit afficher la page sans 404 — c'est le test de la règle de réécriture SPA (`routes` dans `render.yaml`).
 
 ---
 
